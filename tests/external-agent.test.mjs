@@ -2837,6 +2837,135 @@ test('resolveParentConversationId disambiguates concurrent identical requests cl
   }
 });
 
+test('CodeBuddy CLI target parsing, listWorkers, ask, runWorker permission clamping, and continueWorker session resume work cleanly', async () => {
+  const tmp = makeTempDir('agy-ext-cb-');
+  try {
+    assert.deepEqual(parseExternalTarget('codebuddy::default'), {
+      kind: 'codebuddy',
+      providerId: 'codebuddy',
+      model: '',
+      isDefault: true,
+      raw: 'codebuddy::default',
+      canonical: 'codebuddy::default'
+    });
+    assert.deepEqual(parseExternalTarget('codebuddy::claude-sonnet-5'), {
+      kind: 'codebuddy',
+      providerId: 'codebuddy',
+      model: 'claude-sonnet-5',
+      isDefault: false,
+      raw: 'codebuddy::claude-sonnet-5',
+      canonical: 'codebuddy::claude-sonnet-5'
+    });
+    assert.equal(parseExternalTarget('codebuddy::').kind, 'invalid');
+    assert.equal(parseExternalTarget('codebuddy::-bad').kind, 'invalid');
+
+    const dataDir = join(tmp.dir, 'data');
+    const ws = join(tmp.dir, 'ws');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+      enabled: true,
+      externalSubagents: true,
+      externalWorkerTarget: 'codebuddy::default',
+      externalPermission: 'workspace-write',
+      externalCodexEffort: 'medium'
+    }), 'utf8');
+
+    const execCalls = [];
+    const svc = createExternalAgentService({
+      dataDir,
+      listCodexModelsFn: async () => ({ available: false, path: '', version: '', source: '', fromPath: false, hasCodexHome: false, defaultModel: '', defaultEffort: '', defaultContextWindow: null, models: [] }),
+      listCodebuddyModelsFn: async () => ({
+        available: true,
+        path: '/usr/local/bin/codebuddy',
+        version: '2.187.0',
+        source: 'codebuddy-cli',
+        fromPath: true,
+        hasCodebuddyHome: true,
+        defaultModel: 'gemini-4-argon',
+        defaultEffort: 'medium',
+        defaultContextWindow: null,
+        models: [
+          {
+            model: 'gemini-4-argon',
+            displayName: 'gemini-4-argon',
+            description: '',
+            isDefault: true,
+            defaultReasoningEffort: 'medium',
+            supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }, { reasoningEffort: 'high', description: '' }],
+            contextWindow: null
+          }
+        ]
+      }),
+      runCodebuddyExecFn: async opts => {
+        execCalls.push({ ...opts });
+        const sid = opts.sessionId || '01a22a81-899e-79ee-9292-4bb6d5401bd8';
+        return {
+          ok: true,
+          threadId: sid,
+          resumeCommand: `codebuddy -r ${sid}`,
+          text: opts.sessionId ? 'Follow-up OK' : 'Initial OK',
+          steps: [{ index: 1, thinking: 'Plan', text: 'OK', toolCalls: [] }],
+          usage: { inputTokens: 1200, cachedInputTokens: 400, outputTokens: 80, totalTokens: 1280 },
+          lastInputTokens: 1200,
+          lastCachedTokens: 400,
+          contextWindow: 1_000_000,
+          speedTps: 80,
+          touchedFiles: [{ path: 'a.js', added: 2, removed: 1 }],
+          totalAdded: 2,
+          totalRemoved: 1,
+          warnings: [],
+          durationMs: 1000
+        };
+      }
+    });
+
+    const listed = await svc.listWorkers();
+    assert.equal(listed.ok, true);
+    assert.equal(listed.configured.backend, 'codebuddy');
+    assert.equal(listed.configured.providerName, 'CodeBuddy Code');
+    assert.equal(listed.configured.model, 'gemini-4-argon');
+    assert.equal(listed.codebuddy.available, true);
+    assert.equal(listed.codebuddy.version, '2.187.0');
+
+    const askRes = await svc.ask({ prompt: 'Quick check' });
+    assert.equal(askRes.ok, true);
+    assert.equal(askRes.backend, 'codebuddy');
+    assert.equal(askRes.providerName, 'CodeBuddy Code');
+    assert.equal(askRes.text, 'Initial OK');
+    assert.equal(execCalls[0].permission, 'read-only');
+    assert.equal(execCalls[0].reasoningEffort, 'medium');
+
+    const runRes = await svc.runWorker({
+      target: 'codebuddy::gemini-4-argon',
+      prompt: 'Edit a.js',
+      cwd: ws,
+      permission: 'workspace-exec',
+      reasoningEffort: 'high'
+    });
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.backend, 'codebuddy');
+    assert.equal(runRes.permission, 'workspace-write');
+    assert.equal(runRes.permissionClamped, true);
+    assert.equal(runRes.codebuddySessionId, '01a22a81-899e-79ee-9292-4bb6d5401bd8');
+    assert.equal(runRes.resumeCommand, 'codebuddy -r 01a22a81-899e-79ee-9292-4bb6d5401bd8');
+    assert.equal(execCalls[1].permission, 'workspace-write');
+    assert.equal(execCalls[1].model, 'gemini-4-argon');
+    assert.equal(execCalls[1].reasoningEffort, 'high');
+
+    const contRes = await svc.runWorker({
+      sessionId: runRes.sessionId,
+      prompt: 'Continue'
+    });
+    assert.equal(contRes.ok, true);
+    assert.equal(contRes.text, 'Follow-up OK');
+    assert.equal(execCalls[2].sessionId, '01a22a81-899e-79ee-9292-4bb6d5401bd8');
+    assert.equal(contRes.usage.outputTokens, 160);
+  } finally {
+    tmp.clean();
+  }
+});
+
 test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_config key, zero middle dots, zero shell-true, zero local paths', () => {
   for (const deleted of [
     'lib/chatgpt-siwc.mjs',
@@ -2870,6 +2999,7 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
     'lib/model-context.mjs',
     'lib/external-compaction.mjs',
     'lib/codex-bridge.mjs',
+    'lib/codebuddy-bridge.mjs',
     'lib/translator.mjs',
     'lib/intent-predictor.mjs',
     'lib/settings.mjs',
@@ -2880,6 +3010,7 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
     'skills/external-subagent/SKILL.md',
     'lib/package.mjs',
     'tests/codex-bridge.test.mjs',
+    'tests/codebuddy-bridge.test.mjs',
     'tests/model-context.test.mjs',
     'tests/external-compaction.test.mjs',
     'tests/external-agent.test.mjs'
@@ -2890,7 +3021,7 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
     const content = readFileSync(resolve(rel), 'utf8');
     assert.equal(forbiddenMiddleDotRe.test(content), false, `Forbidden middle dot found in ${rel}`);
     assert.equal(forbiddenLocalPathRe.test(content), false, `Forbidden local path found in ${rel}`);
-    if (rel === 'lib/external-agent.mjs' || rel === 'lib/codex-bridge.mjs') {
+    if (rel === 'lib/external-agent.mjs' || rel === 'lib/codex-bridge.mjs' || rel === 'lib/codebuddy-bridge.mjs') {
       assert.equal(new RegExp('shell\\s*:\\s*tr' + 'ue').test(content), false, `shell-true found in ${rel}`);
     }
   }

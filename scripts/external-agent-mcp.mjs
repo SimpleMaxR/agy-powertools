@@ -57,7 +57,8 @@ function normalizeWorkerTimeoutMs(raw) {
 }
 
 function fallbackAllocateSessionId(target = '') {
-  const prefix = typeof target === 'string' && target.trim().startsWith('codex::') ? 'codex' : 'ext';
+  const clean = typeof target === 'string' ? target.trim() : '';
+  const prefix = clean.startsWith('codex::') ? 'codex' : (clean.startsWith('codebuddy::') ? 'codebuddy' : 'ext');
   return `${prefix}_${randomBytes(8).toString('hex')}`;
 }
 
@@ -69,13 +70,17 @@ export const SERVER_INFO = {
 export const TOOLS = [
   {
     name: 'external_list_workers',
-    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target and permission ceiling, inspect local OpenAI Codex binary and dynamic model catalog, list Direct-API providers, and check active/recent subagent sessions. Active workers include stillRunning: true and can be awaited with external_worker_run({ sessionId, waitOnly: true }).',
+    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target and permission ceiling, inspect local OpenAI Codex & CodeBuddy CLI binaries and model catalogs, list Direct-API providers, and check active/recent subagent sessions. Active workers include stillRunning: true and can be awaited with external_worker_run({ sessionId, waitOnly: true }).',
     inputSchema: {
       type: 'object',
       properties: {
         forceCodexCatalog: {
           type: 'boolean',
-          description: 'Optional flag to bypass the 60s cache and force-refresh local OpenAI Codex binary detection and model discovery.'
+          description: 'Optional flag to bypass the 60s cache and force-refresh local CLI binary detection and model discovery (Codex & CodeBuddy).'
+        },
+        forceCliCatalog: {
+          type: 'boolean',
+          description: 'Alias for forceCodexCatalog to force-refresh local Codex and CodeBuddy CLI catalogs.'
         },
         conversationId: {
           type: 'string',
@@ -87,13 +92,13 @@ export const TOOLS = [
   },
   {
     name: 'external_ask',
-    description: 'Send a fast single-turn question, code explanation, or second-opinion request to the user configured Direct-API model or Native OpenAI Codex target (子智能体 (Powertools)). Returns a disabled notice when external subagents are turned off in Settings.',
+    description: 'Send a fast single-turn question, code explanation, or second-opinion request to the user configured Direct-API model, Native OpenAI Codex, or CodeBuddy CLI target (子智能体 (Powertools)). Returns a disabled notice when external subagents are turned off in Settings.',
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
-          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+          description: 'Optional target reference in <providerId>::<model>, codex::default, codex::<exact_slug>, codebuddy::default, or codebuddy::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
         },
         prompt: {
           type: 'string',
@@ -105,7 +110,7 @@ export const TOOLS = [
         },
         reasoningEffort: {
           type: 'string',
-          description: 'Optional reasoning effort override for Native Codex targets (must match a supported effort for the selected Codex model, e.g. none, minimal, low, medium, high, xhigh, max, ultra).'
+          description: 'Optional reasoning effort override for Native Codex or CodeBuddy targets (e.g. minimal, low, medium, high, xhigh, max).'
         },
         serviceTier: {
           type: 'string',
@@ -131,13 +136,13 @@ export const TOOLS = [
   },
   {
     name: 'external_worker_run',
-    description: 'Delegate a local-codebase task to a Direct-API or Native OpenAI Codex external subagent (子智能体 (Powertools)). Always pass the absolute project cwd on launch or follow-up. For parallel workers, launch each with waitMs: 0 (or async: true) so workers start even when Antigravity dispatches MCP calls serially. After launching them all, pass each returned sessionId with waitOnly: true to await its result, or add waitMs: 0 for a status check. Ordinary calls default to a 120s wait (max 150s). Background workers have a 30-minute default execution timeout (max 60 min). Codex checks stdout, stderr, and rollout-file activity with a 15-minute inactivity watchdog by default. Use idleTimeoutMs to override it. Pass sessionId with a new prompt after completion to continue the session with full history. Permissions respect the user configured ceiling.',
+    description: 'Delegate a local-codebase task to a Direct-API, Native OpenAI Codex, or CodeBuddy CLI external subagent (子智能体 (Powertools)). Always pass the absolute project cwd on launch or follow-up. For parallel workers, launch each with waitMs: 0 (or async: true) so workers start even when Antigravity dispatches MCP calls serially. After launching them all, pass each returned sessionId with waitOnly: true to await its result, or add waitMs: 0 for a status check. Ordinary calls default to a 120s wait (max 150s). Background workers have a 30-minute default execution timeout (max 60 min). Codex checks stdout, stderr, and rollout-file activity with a 15-minute inactivity watchdog by default. Use idleTimeoutMs to override it. Pass sessionId with a new prompt after completion to continue the session with full history (auto-routes Direct-API vs Codex exec resume vs CodeBuddy -r resume). Permissions respect the user configured ceiling.',
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
-          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+          description: 'Optional target reference in <providerId>::<model>, codex::default, codex::<exact_slug>, codebuddy::default, or codebuddy::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
         },
         prompt: {
           type: 'string',
@@ -731,7 +736,7 @@ export function createExternalAgentMcpServer({
   async function handleExternalListWorkers(args) {
     const filterConvId = normalizeConversationId(args.conversationId || '');
     const rawList = await service.listWorkers({
-      forceCodexCatalog: Boolean(args.forceCodexCatalog),
+      forceCodexCatalog: Boolean(args.forceCodexCatalog || args.forceCliCatalog),
       ...(filterConvId ? { conversationId: filterConvId } : {})
     });
     const activeWorkers = Array.isArray(rawList?.activeWorkers)
@@ -750,7 +755,9 @@ export function createExternalAgentMcpServer({
         ...(job.parentConversationId ? { parentConversationId: job.parentConversationId } : {}),
         role: job.role,
         target: job.target,
-        backend: job.target.startsWith('codex::') || sid.startsWith('codex_') ? 'codex' : 'api',
+        backend: job.target.startsWith('codex::') || sid.startsWith('codex_')
+          ? 'codex'
+          : (job.target.startsWith('codebuddy::') || sid.startsWith('codebuddy_') ? 'codebuddy' : 'api'),
         status: 'running',
         phase: 'running',
         startedAt: job.startedAt,
