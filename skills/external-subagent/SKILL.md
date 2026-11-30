@@ -1,11 +1,11 @@
 ---
 name: external-subagent
-description: Delegate local-codebase coding, refactoring, debugging, testing, or second-opinion review directly to the user's configured Direct-API model, local OpenAI Codex CLI, or local Claude Code CLI via the agy-powertools_external MCP server with native reactive wakeup and parallel batch wait.
+description: Delegate local-codebase coding, refactoring, debugging, testing, or second-opinion review directly to the user's configured Direct-API model, local OpenAI Codex CLI, local Claude Code CLI, or CodeBuddy CLI via the agy-powertools_external MCP server with native reactive wakeup and parallel batch wait.
 ---
 
 # External Subagent Delegation
 
-Use this skill to delegate local-codebase subtasks or second-opinion reviews directly to the user's configured Direct-API custom provider model, local OpenAI Codex CLI, or local Claude Code CLI (`子智能体 (Powertools)`) through `call_mcp_tool` on server `agy-powertools_external`.
+Use this skill to delegate local-codebase subtasks or second-opinion reviews directly to the user's configured Direct-API custom provider model, local OpenAI Codex CLI, local Claude Code CLI, or CodeBuddy CLI (`子智能体 (Powertools)`) through `call_mcp_tool` on server `agy-powertools_external`.
 
 ## 1. When to Delegate vs Keep on Parent Agent
 
@@ -14,22 +14,22 @@ Use this skill to delegate local-codebase subtasks or second-opinion reviews dir
   - Parallel independent slices across separate files or modules.
 - **Keep on the parent agent**:
   - Browser automation, `search_web`, and third-party MCP servers or external SaaS integrations.
-  - Direct-API external subagents use local workspace tools (`list_dir`, `glob_files`, `search_files`, `read_file`, `edit_file`, `write_file`, `run_command`), while Native Codex workers run inside Codex's own sandbox (`read-only`, `workspace-write`, or explicitly requested `danger-full-access`) and Native Claude Code workers run through local `claude` CLI (inheriting the user's configured local MCP servers and hooks).
+  - Direct-API external subagents use local workspace tools (`list_dir`, `glob_files`, `search_files`, `read_file`, `edit_file`, `write_file`, `run_command`), while Native Codex workers run inside Codex's own sandbox (`read-only`, `workspace-write`, or explicitly requested `danger-full-access`), Native Claude Code workers run through local `claude` CLI (inheriting the user's configured local MCP servers and hooks), and CodeBuddy CLI workers run headless via `codebuddy -p --output-format stream-json` with mapped permission modes and tool allowlists.
 
 ## 2. Available MCP Tools (`agy-powertools_external`)
 
 Call these 4 tools directly with `call_mcp_tool`:
 
 1. `external_list_workers`
-   - Checks whether external subagents are enabled (`enabled: true/false`), inspects the user's configured default target, effort, model-override lock (`configured.allowModelOverride`), permission ceiling, and native reactive `wakeupCapability` (`enabled`, `nativePushAvailable`, `via`, `sidecarAvailable`, `preToolHookConfigured`), reports local OpenAI Codex availability plus its dynamic `codex.models` catalog (with exact case-sensitive slugs and per-model `supportedReasoningEfforts`), reports local Claude Code availability on demand (`includeClaudeCatalog: true` or when a `claude::*` target is configured), lists Direct-API providers, and returns live `activeWorkers` (with `runId` and `stillRunning: true`) and `recentWorkers` (with context window occupancy and output speed telemetry).
-   - Optional arguments: `includeClaudeCatalog`, `forceClaudeCatalog`, `forceCodexCatalog`, `forceCatalog`, `includeCompanionCatalog`, `forceCompanionCatalog`, `conversationId`.
+   - Checks whether external subagents are enabled (`enabled: true/false`), inspects the user's configured default target, effort, model-override lock (`configured.allowModelOverride`), permission ceiling, and native reactive `wakeupCapability` (`enabled`, `nativePushAvailable`, `via`, `sidecarAvailable`, `preToolHookConfigured`), reports local OpenAI Codex and CodeBuddy CLI availability plus their model catalogs (with exact case-sensitive slugs and per-model `supportedReasoningEfforts`), reports local Claude Code availability on demand (`includeClaudeCatalog: true` or when a `claude::*` target is configured), lists Direct-API providers, and returns live `activeWorkers` (with `runId` and `stillRunning: true`) and `recentWorkers` (with context window occupancy and output speed telemetry).
+   - Optional arguments: `includeClaudeCatalog`, `forceClaudeCatalog`, `forceCodexCatalog`, `forceCliCatalog` (alias to refresh Codex & CodeBuddy catalogs), `forceCatalog`, `includeCompanionCatalog`, `forceCompanionCatalog`, `conversationId`.
 2. `external_ask`
-   - Fast single-turn question, architecture check, or second-opinion request across Direct-API, local Codex, or local Claude Code targets.
+   - Fast single-turn question, architecture check, or second-opinion request across Direct-API, local Codex, local Claude Code, or CodeBuddy CLI targets.
    - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort`, `serviceTier` (Codex only), `images` (Codex only), `ephemeral` (Codex `--ephemeral` or Claude `--no-session-persistence`), `timeoutMs`. Omit `target` and `reasoningEffort` by default so the user's configured Settings target and effort are used.
 3. `external_worker_run`
    - Full autonomous workspace subagent with background execution, live session persistence, diff tracking, native reactive wakeup, and context window / tok/s telemetry.
    - Always pass `prompt` and the absolute project `cwd` when starting a worker or following up on a finished session. For `waitOnly: true`, pass the `sessionId` and omit `prompt` and `cwd`.
-   - Optional arguments include `target`, `sessionId`, `role`, `permission`, `reasoningEffort`, `serviceTier` (Codex only), `images` (Codex only), `ephemeral` (disables native CLI persistence and resume; for Claude Code also omits prompt, steps, and output body from local run records), `maxSteps`, `timeoutMs` (total background execution time), `idleTimeoutMs`, `waitMs` (per-call wait), `async` (boolean, uses `waitMs: 0` unless a positive `waitMs` is supplied), `batchId` (optional shared batch ID), and `notifyOnComplete` (boolean, defaults to `true`). Omit `target` and `reasoningEffort` by default so the user's configured Settings target and effort are respected.
+   - Optional arguments include `target`, `sessionId` (to continue an existing Direct-API, Codex, Claude Code, or CodeBuddy session with full history), `role`, `permission`, `reasoningEffort`, `serviceTier` (Codex only), `images` (Codex only), `ephemeral` (disables native CLI persistence and resume; for Claude Code also omits prompt, steps, and output body from local run records), `maxSteps`, `timeoutMs` (total background execution time), `idleTimeoutMs`, `waitMs` (per-call wait), `async` (boolean, uses `waitMs: 0` unless a positive `waitMs` is supplied), `batchId` (optional shared batch ID), and `notifyOnComplete` (boolean, defaults to `true`). Omit `target` and `reasoningEffort` by default so the user's configured Settings target and effort are respected.
 4. `external_wait_workers`
    - Await or inspect a batch of one or more background workers and arm a single coalesced native Antigravity reactive wakeup when members are still running.
    - Arguments: optional `batchId`, optional `members: [{ sessionId, runId? }]`, optional `until` (`"all"` default, or `"any"`), optional `waitMs` (default `0` to inspect and arm immediately; positive values clamped to `50..150000` for bounded synchronous wait), and optional `notifyOnComplete` (defaults to `true`).
@@ -50,6 +50,10 @@ Call these 4 tools directly with `call_mcp_tool`:
   - `reasoningEffort` accepts `low`, `medium`, `high`, `xhigh`, and `max`.
   - `workspace-exec` uses `--permission-prompts none` and requires Claude Code CLI `>= 2.1.259`; older versions are explicitly rejected instead of passing unsupported flags.
   - Local Claude Code CLI inherits the user's configured local MCP servers and hooks (it is not an isolated sandbox). On follow-up resume, `full-access` automatically downgrades to `workspace-write` unless explicitly re-requested while the Settings ceiling still allows `full-access`.
+- **CodeBuddy CLI targets**:
+  - `codebuddy::default` uses the user's local CodeBuddy CLI default model (`codebuddy config get model`).
+  - `codebuddy::<exact_slug>` targets a specific CodeBuddy model (for example `codebuddy::gemini-4-argon` or `codebuddy::claude-sonnet-5`).
+  - Optional `reasoningEffort` maps to `--effort <level>` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
 
 ## 4. Zero-Polling Native Reactive Wakeup and Graceful `schedule` Fallback
 
@@ -74,10 +78,10 @@ Antigravity enforces a hard 3-minute (`180s`) deadline per MCP tool call. Extern
   2. Call `external_wait_workers({ members: [{ sessionId: s1, runId: r1 }, { sessionId: s2, runId: r2 }, ...], until: "all", waitMs: 0 })` (or `until: "any"` to wake on the first completion). This freezes a single `batchId` and supersedes per-worker wakeups so you receive **one** merged wakeup.
   3. If `ready: false` and `wakeArmed: true`, **end your turn immediately**.
   4. When the `<SYSTEM_MESSAGE>` arrives, call `external_wait_workers({ batchId })` once to collect every worker's full output.
-- **Follow-up on a finished session**: call `external_worker_run({ sessionId, prompt, cwd })` with a new prompt and the absolute workspace path. Direct-API replays persisted messages. Native Codex runs `codex exec resume` on the stored thread ID. Native Claude Code runs `claude --resume` on the stored session ID.
+- **Follow-up on a finished session**: call `external_worker_run({ sessionId, prompt, cwd })` with a new prompt and the absolute workspace path. Direct-API replays persisted messages. Native Codex runs `codex exec resume` on the stored thread ID. Native Claude Code runs `claude --resume` on the stored session ID. CodeBuddy CLI runs `codebuddy -r <session_id>`.
 
 ## 6. Permission Ceiling and Disabled State
 
 - External subagents run only when enabled in Powertools Settings (`externalSubagents: true`). When turned off, `external_ask` and `external_worker_run` return `{ ok: false, code: "disabled", error: "Powertools external subagents are disabled in Settings." }`.
-- Request the minimum permission needed. A local Codex or Claude Code worker starts with `full-access` only if Settings allows it and the call explicitly requests `permission: "full-access"`. With that ceiling, omitted permission defaults to `workspace-write`. Codex uses `danger-full-access` and Claude Code uses `--dangerously-skip-permissions` only for explicitly granted full access; both apply the current ceiling on resume, and Claude Code downgrades omitted resume permission from `full-access` to `workspace-write`. Direct API workers reject `full-access`.
+- Request the minimum permission needed. A local Codex or Claude Code worker starts with `full-access` only if Settings allows it and the call explicitly requests `permission: "full-access"`. With that ceiling, omitted permission defaults to `workspace-write`. Codex uses `danger-full-access` and Claude Code uses `--dangerously-skip-permissions` only for explicitly granted full access; both apply the current ceiling on resume, and Claude Code downgrades omitted resume permission from `full-access` to `workspace-write`. Direct API workers reject `full-access`. CodeBuddy CLI maps `read-only` to `--permission-mode plan --tools Read,Glob,Grep`, `workspace-write` to `--permission-mode acceptEdits --tools Read,Write,Edit,Glob,Grep`, and `workspace-exec` to `--permission-mode bypassPermissions -y --tools default`.
 - Pass `parentConversationId` when you know the owning Antigravity conversation ID for UI attribution, especially if several conversations are running in the same workspace. Native reactive wakeup always requires host-verified ownership via the `PreToolUse` hook or `ANTIGRAVITY_CONVERSATION_ID` and never guesses across chats.

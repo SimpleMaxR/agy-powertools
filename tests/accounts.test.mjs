@@ -4709,6 +4709,27 @@ test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal 
     }
   };
 
+  let codebuddyCatalog = {
+    available: true,
+    version: '2.187.0',
+    source: 'codebuddy-cli',
+    path: '/usr/local/bin/codebuddy',
+    defaultModel: 'gemini-4-argon',
+    defaultEffort: 'medium',
+    models: [
+      {
+        model: 'gemini-4-argon',
+        displayName: 'gemini-4-argon',
+        isDefault: true,
+        defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: [
+          { reasoningEffort: 'low', description: '' },
+          { reasoningEffort: 'medium', description: '' },
+          { reasoningEffort: 'high', description: '' }
+        ]
+      }
+    ]
+  };
   const ui = createPanelHarness(
     null,
     {
@@ -4749,6 +4770,7 @@ test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal 
           ok: true,
           enabled: true,
           codex: codexCatalog,
+          codebuddy: codebuddyCatalog,
           providers: providersStore,
           activeWorkers: liveStatus.active,
           recentWorkers: liveStatus.recent
@@ -4999,7 +5021,7 @@ test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal 
   ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codex::cpa/GPT-6.2-Astra').props.onClick();
   assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'codex::cpa/GPT-6.2-Astra', externalWorkerEffort: 'high', externalCodexEffort: 'high' });
 
-  // When codex.available is false, Codex section & rail hide cleanly after refresh
+  // When codex.available is false, Codex section & rail hide cleanly after refresh while CodeBuddy section remains visible
   codexCatalog = { available: false, version: '', source: '', path: '', defaultModel: '', defaultEffort: '', models: [] };
   settingsTree = ui.renderSettings();
   ui.find(settingsTree, 'agy-setting-externalWorkerTarget-clear').props.onClick();
@@ -5010,6 +5032,27 @@ test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal 
   assert.equal(ui.find(settingsTree, 'agy-ext-picker-section-codex'), null, 'Codex section hidden when codex.available is false');
   assert.equal(ui.find(settingsTree, 'agy-ext-picker-rail-codex'), null, 'Codex rail icon hidden when codex.available is false and target is not codex');
   assert.ok(ui.find(settingsTree, 'agy-ext-picker-section-providers'));
+  const cbSec = ui.find(settingsTree, 'agy-ext-picker-section-codebuddy');
+  assert.ok(cbSec, 'CodeBuddy section rendered when codebuddy.available is true');
+  assert.ok(ui.find(settingsTree, 'agy-ext-picker-rail-codebuddy'), 'CodeBuddy rail icon rendered when codebuddy.available is true');
+  assert.ok(ui.collectText(cbSec).includes('CodeBuddy CLI 2.187.0'));
+  assert.ok(ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codebuddy::default'));
+  const cbOpt = ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codebuddy::gemini-4-argon');
+  assert.ok(cbOpt);
+  cbOpt.props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'codebuddy::gemini-4-argon' });
+  settingsTree = ui.renderSettings();
+  const cbEffortPane = ui.find(settingsTree, 'agy-external-effort-pane');
+  assert.ok(cbEffortPane, 'Thinking level pane appears for CodeBuddy model');
+  ui.find(cbEffortPane, 'agy-setting-externalWorkerEffort-high').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerEffort: 'high', externalCodexEffort: 'high' });
+
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-ext-picker-rail-prov-relay').props.onClick();
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-prov-relay::gpt-6.2-astra').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'prov-relay::gpt-6.2-astra' });
+  settingsTree = ui.renderSettings();
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(settingsTree)), false);
 });
 
